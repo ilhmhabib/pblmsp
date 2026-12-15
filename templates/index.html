@@ -395,7 +395,7 @@
         <div class="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full lg:w-auto pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-100">
           
           <select id="dataMode" aria-label="Sumber hasil" onchange="changeMode()" class="text-xs font-bold text-brand-teal rounded-xl border border-emerald-200 bg-emerald-50 p-2">
-            <option value="colab">Excel Colab</option>
+            <option value="colab">Dataset Referensi</option>
             <option value="model">Simulasi interaktif</option>
           </select>
           <div class="flex items-center space-x-1.5 sm:space-x-2 bg-slate-50 hover:bg-slate-100/90 border border-slate-200/80 rounded-xl sm:rounded-2xl px-2 sm:px-3 py-1.5 transition cursor-pointer col-span-1">
@@ -872,7 +872,7 @@
         </div>
         <section id="calibrationPanel" hidden class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-4">
           <div class="flex flex-wrap justify-between gap-3 items-center">
-            <h3 class="text-sm font-bold text-slate-900">Evaluasi buah segar Colab terhadap BPS · 2022–2024</h3>
+            <h3 class="text-sm font-bold text-slate-900">Evaluasi Data Model terhadap produktivitas aktual BPS · 2022–2024</h3>
             <select id="calibrationSite" aria-label="Kabupaten evaluasi" onchange="renderCalibration()" class="text-xs font-semibold rounded-lg border border-slate-200 p-2">
               <option>Garut</option><option>Bogor</option>
             </select>
@@ -881,15 +881,15 @@
           <div class="h-64"><canvas id="annualComparison" aria-label="Produktivitas BPS dan hasil simulasi menurut tahun tanam"></canvas></div>
           <div class="overflow-x-auto">
             <table class="w-full text-right text-xs whitespace-nowrap text-slate-700">
-              <thead class="bg-slate-50"><tr><th class="p-2 text-left">Tahun</th><th>BPS</th><th>Colab</th><th>Selisih</th><th>RMSE</th><th class="p-2">NRMSE</th></tr></thead>
+              <thead class="bg-slate-50"><tr><th class="p-2 text-left">Tahun</th><th>BPS</th><th>Data Model</th><th>Selisih</th><th>RMSE</th><th class="p-2">NRMSE</th></tr></thead>
               <tbody id="yearErrors" class="divide-y divide-slate-100"></tbody>
             </table>
           </div>
           <p class="text-xs text-slate-600">Semua hasil dan galat dalam ton segar/ha kecuali NRMSE. Dengan satu pasangan per tahun, RMSE tahunan sama dengan nilai absolut selisih.</p>
           <div class="overflow-x-auto">
             <table class="w-full text-right text-xs whitespace-nowrap text-slate-700">
-              <caption class="text-left font-bold pb-2">Ringkasan tiga tahun · Excel Colab</caption>
-              <thead class="bg-slate-50"><tr><th class="p-2 text-left">Kabupaten</th><th>Rata-rata BPS</th><th>RMSE</th><th>NRMSE</th><th>MAE</th><th class="p-2">Bias</th></tr></thead>
+              <caption class="text-left font-bold pb-2">Ringkasan tiga tahun · Dataset Referensi</caption>
+              <thead class="bg-slate-50"><tr><th class="p-2 text-left">Kabupaten</th><th>Rata-rata BPS</th><th>RMSE</th><th>NRMSE</th><th>MAE</th><th>Bias</th><th>R²</th><th>Pearson r</th></tr></thead>
               <tbody id="siteErrors"></tbody>
             </table>
           </div>
@@ -899,16 +899,16 @@
           <div class="overflow-x-auto">
             <table class="w-full text-right text-xs whitespace-nowrap text-slate-700">
               <caption class="text-left text-slate-900 font-bold pb-2">Galat hasil segar 2022–2024</caption>
-              <thead class="bg-slate-50"><tr><th class="p-2 text-left">Model</th><th class="p-2">RMSE</th><th class="p-2">NRMSE</th><th class="p-2">MAE</th><th class="p-2">Bias</th></tr></thead>
+              <thead class="bg-slate-50"><tr><th class="p-2 text-left">Model</th><th class="p-2">RMSE</th><th class="p-2">NRMSE</th><th class="p-2">MAE</th><th class="p-2">Bias</th><th class="p-2">R²</th><th class="p-2">Pearson r</th></tr></thead>
               <tbody id="calibrationMetrics" class="divide-y divide-slate-100"></tbody>
             </table>
           </div>
-          <p class="text-xs text-slate-600">Galat dalam ton/ha. NRMSE dihitung terhadap rata-rata BPS. Bias positif berarti simulasi terlalu tinggi.</p>
+          <p class="text-xs text-slate-600">Galat dalam ton/ha. NRMSE dihitung terhadap rata-rata BPS. Bias positif berarti simulasi terlalu tinggi. R² = 1 − SSE/SST dan dapat bernilai negatif; Pearson r menunjukkan kesesuaian arah pola, bukan ketepatan besar hasil. Nilai dihitung dari tiga tahun sehingga perlu ditafsirkan hati-hati.</p>
           <details class="text-xs text-slate-600 leading-relaxed">
             <summary class="cursor-pointer font-bold text-brand-teal">Asumsi, sensitivitas dan referensi lapang</summary>
             <div class="space-y-2 mt-3">
               <p id="calibrationSensitivity"></p>
-              <p>Buah segar dihitung dari bobot kering buah dibagi 0,06 sesuai asumsi Colab. Model lama dan baru memakai konversi yang sama. Pembagian biomassa baru ke buah pada fase pematangan mengikuti parameter fase kelima (75%).</p>
+              <p>Buah segar dihitung dari bobot kering buah dibagi 0,06 sesuai asumsi Data Model. Model lama dan baru memakai konversi yang sama. Pembagian biomassa baru ke buah pada fase pematangan mengikuti parameter fase kelima (75%).</p>
               <p>Asumsi awal tanah berada pada kapasitas lapang (0,343 m³/m³). Model mulai membatasi transpirasi setelah 40% air tersedia terkuras. <a class="underline" href="https://www.fao.org/4/x0490e/x0490e0e.htm" target="_blank" rel="noopener">FAO-56, Bab 8</a></p>
               <p>LAI awal 0,016 berasal dari luas daun 59,47 cm² per bibit umur 30 hari dan asumsi 40 tanaman per 15 m². Bobot awal 0,82 g per bibit. Angka bibit dan kepadatan berasal dari dua studi berbeda. <a class="underline" href="https://revistas.chapingo.mx/horticultura/?articulo=2724&amp;numero=292&amp;section=articles&amp;subsec=issues" target="_blank" rel="noopener">Studi bibit, Tabel 3</a></p>
               <p>Di Cisurupan, Garut, luas daun rata-rata 1.473,1 cm² per tanaman pada 9 minggu setara LAI 0,393. Lokasi, musim dan varietas berbeda. Satu umur pengamatan hanya memberi pembanding awal. <a class="underline" href="https://media.neliti.com/media/publications/80891-ID-respons-tanaman-tomat-terhadap-penggunaa.pdf#page=5" target="_blank" rel="noopener">Gunadi dan Subhan, Tabel 3–4</a></p>
@@ -1142,7 +1142,7 @@
                       <span id="kgName" class="text-xs sm:text-sm font-semibold text-slate-800 truncate">Respirasi Pertumbuhan</span>
                       <span class="font-mono text-[9px] sm:text-[10px] font-bold text-brand-teal bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200/60 shrink-0">kg</span>
                     </div>
-                    <p class="text-[10px] sm:text-[11px] text-slate-500 mt-0.5">Colab memakai kg 0,70 untuk pertumbuhan. Model interaktif memakai kg 0,30 untuk respirasi.</p>
+                    <p class="text-[10px] sm:text-[11px] text-slate-500 mt-0.5">Dataset Referensi memakai kg 0,70 sebagai efisiensi pertumbuhan. Model interaktif memakai kg 0,30 sebagai fraksi respirasi.</p>
                   </div>
                   <div class="flex items-center bg-slate-50/90 border border-slate-200/80 group-hover:border-slate-300 focus-within:border-brand-teal focus-within:bg-white focus-within:ring-2 focus-within:ring-brand-teal/20 rounded-xl px-2 sm:px-2.5 py-1.5 transition w-24 sm:w-32 md:w-36 shrink-0">
                     <input type="number" id="param_kg" value="0.30" step="0.05" class="w-full bg-transparent text-right font-mono font-bold text-xs text-slate-900 outline-none pr-1">
@@ -2072,7 +2072,7 @@
         updateUI(data);
 
         const s = data.summary;
-        showToast(`${data.site ? 'Excel Colab' : 'Simulasi interaktif'} Panen: ${s.buah_segar_ton_ha.toFixed(3)} ton segar/ha (${s.hst_panen} HST)`);
+        showToast(`${data.site ? 'Dataset Referensi' : 'Simulasi interaktif'} Panen: ${s.buah_segar_ton_ha.toFixed(3)} ton segar/ha (${s.hst_panen} HST)`);
 
         const prevEl = document.getElementById('paramResultPreview');
         if (prevEl) {
@@ -2384,7 +2384,7 @@
       if (currentSimulation.site) {
         const peak = Math.max(...d.LAI);
         const fmt = n => n.toLocaleString('id-ID', {maximumFractionDigits: 3});
-        laiCheck.textContent = `LAI Colab mencapai ${fmt(peak)} pada HST ${d.HST[d.LAI.indexOf(peak)]}. Saat panen, LAI sebesar ${fmt(d.LAI.at(-1))}.`;
+        laiCheck.textContent = `LAI Data Model mencapai ${fmt(peak)} pada HST ${d.HST[d.LAI.indexOf(peak)]}. Saat panen, LAI sebesar ${fmt(d.LAI.at(-1))}.`;
       }
       const ctxLai = document.getElementById('chartLAIDetail').getContext('2d');
       if (chartLAIInst) chartLAIInst.destroy();
@@ -2568,7 +2568,7 @@
       const panel = document.getElementById('calibrationPanel');
       panel.hidden = false;
       const yearly = colabEvaluation[location].rows;
-      const series = [['bps', 'BPS', '#334155'], ['colab', 'Colab · 1 April', '#059669']];
+      const series = [['bps', 'BPS', '#334155'], ['colab', 'Data Model · 1 April', '#059669']];
 
       if (annualComparison) annualComparison.destroy();
       annualComparison = new Chart(document.getElementById('annualComparison'), {
@@ -2590,7 +2590,9 @@
         ['annualOld', 'Lama · 4 musim'], ['annualNew', 'Baru · 4 musim'],
         ['old', 'Lama · April'], ['new', 'Baru · April']
       ];
-      const number = value => value.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const number = value => Number.isFinite(Number(value))
+        ? Number(value).toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+        : '—';
       function metricRow(values, active = false) {
         const tr = document.createElement('tr');
         if (active) tr.className = 'bg-emerald-50 font-bold text-brand-teal';
@@ -2605,13 +2607,14 @@
         r.year, number(r.bps), number(r.colab), number(r.bias), number(r.rmse), number(r.nrmse) + '%'
       ])));
       byId('siteErrors').replaceChildren(...Object.values(colabEvaluation).map(({summary: r}) =>
-        metricRow([r.site, number(r.mean), number(r.rmse), number(r.nrmse) + '%', number(r.mae), number(r.bias)], r.site === location)
+        metricRow([r.site, number(r.mean), number(r.rmse), number(r.nrmse) + '%', number(r.mae), number(r.bias), number(r.r2), number(r.pearson_r)], r.site === location)
       ));
       document.getElementById('calibrationMetrics').replaceChildren(...models.map(([key, label]) => {
         const { rmse, nrmse, mae, bias } = metrics.test[key];
         const row = document.createElement('tr');
         if (key === 'annualNew') row.className = 'bg-emerald-50 font-bold text-brand-teal';
-        for (const text of [label, number(rmse), number(nrmse) + '%', number(mae), number(bias)]) {
+        const { r2, pearson_r } = metrics.test[key];
+        for (const text of [label, number(rmse), number(nrmse) + '%', number(mae), number(bias), number(r2), number(pearson_r)]) {
           const cell = row.insertCell();
           cell.className = 'p-2 first:text-left';
           cell.textContent = text;

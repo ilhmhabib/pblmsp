@@ -6,12 +6,13 @@ Kelompok 4 - Departemen GFM, IPB University
 
 import io
 import os
+import json
 import uvicorn
 import pandas as pd
 import numpy as np
 from datetime import datetime
 from typing import Dict, Any, Optional, List
-from fastapi import FastAPI, UploadFile, File, HTTPException, Query
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Query
 from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
@@ -109,14 +110,15 @@ async def run_simulation_api(req: SimulationRequest):
         raise HTTPException(status_code=500, detail="Dataset cuaca tidak tersedia.")
 
     # Atur parameter
-    user_params = req.params or {}
-    # Koordinat otomatis sesuai lokasi jika tidak di-override
-    if req.source == "bogor" and "Alt" not in user_params:
-        user_params["Alt"] = 260.0
-        user_params["Lat"] = -6.700014
-    elif req.source == "garut":
-        user_params.setdefault("Alt", 717.0)
-        user_params.setdefault("Lat", -7.389500)
+    user_params = dict(req.params or {})
+    # Gunakan koordinat lokasi sebagai default; parameter eksplisit pengguna tetap dihormati.
+    location_defaults = {
+        "bogor": {"Alt": 260.0, "Lat": -6.700014},
+        "garut": {"Alt": 717.0, "Lat": -7.389500},
+    }
+    if req.source in location_defaults:
+        for key, value in location_defaults[req.source].items():
+            user_params.setdefault(key, value)
 
     try:
         df_hasil, summary = ms.simulasi_tomat(
@@ -218,8 +220,8 @@ async def upload_custom_dataset(file: UploadFile = File(...)):
     }
 
 
-def _validation_from_frames(climate_by_location):
-    """Membandingkan simulasi dengan data BPS memakai data iklim yang sama dengan notebook."""
+def _validation_from_frames(climate_by_location, base_params=None):
+    """Bandingkan simulasi dan BPS dengan parameter aktif serta koordinat tiap lokasi."""
     if not os.path.exists(BPS_PATH):
         raise HTTPException(status_code=500, detail="File data BPS tidak ditemukan.")
     bps = pd.read_csv(BPS_PATH)
@@ -235,8 +237,15 @@ def _validation_from_frames(climate_by_location):
             if actual_row.empty:
                 continue
             try:
+                params = dict(base_params or {})
+                location_defaults = {
+                    "Bogor": {"Alt": 260.0, "Lat": -6.700014},
+                    "Garut": {"Alt": 717.0, "Lat": -7.389500},
+                }
+                # Validasi selalu memakai geografi lokasi yang benar.
+                params.update(location_defaults[lokasi])
                 _, summary = ms.simulasi_tomat(
-                    P={}, df_cuaca=iklim, tgl_tanam=f"{tahun}-04-01",
+                    P=params, df_cuaca=iklim, tgl_tanam=f"{tahun}-04-01",
                     ps=0.0, prh=0.0, pch=0.0
                 )
                 validation_rows.append({
@@ -262,7 +271,9 @@ def _validation_from_frames(climate_by_location):
                 "r2": (1.0 - ss_res / ss_tot) if ss_tot > 0 else None,
                 "korelasi": corr,
                 "rmse_ton_ha": float(np.sqrt(np.mean((actual - predicted) ** 2))),
-                "mae_ton_ha": float(np.mean(np.abs(actual - predicted)))
+                "mae_ton_ha": float(np.mean(np.abs(actual - predicted))),
+                "bias_ton_ha": float(np.mean(predicted - actual)),
+                "status_r2": ("dapat dihitung" if ss_tot > 0 else "tidak terdefinisi: variasi aktual nol")
             })
 
     return {
@@ -281,9 +292,16 @@ async def get_validation_data():
 @app.post("/api/validation")
 async def validate_uploaded_climate(
     bogor_file: UploadFile = File(...),
-    garut_file: UploadFile = File(...)
+    garut_file: UploadFile = File(...),
+    params_json: str = Form("{}")
 ):
     """Validasi dengan file iklim Bogor dan Garut yang dipakai pada notebook."""
+    try:
+        validation_params = json.loads(params_json or "{}")
+        if not isinstance(validation_params, dict):
+            raise ValueError("Parameter validasi harus berupa objek JSON.")
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Parameter validasi tidak valid: {exc}")
     frames = {}
     for lokasi, upload in (("bogor", bogor_file), ("garut", garut_file)):
         contents = await upload.read()
@@ -298,7 +316,7 @@ async def validate_uploaded_climate(
             frames[lokasi], _ = ms.siapkan_data(raw)
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"File iklim {lokasi.title()} tidak valid: {exc}")
-    return _validation_from_frames(frames)
+    return _validation_from_frames(frames, validation_params)
 
 
 @app.post("/api/export/excel")

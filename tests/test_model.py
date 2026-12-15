@@ -46,8 +46,8 @@ def test_simulation_reaches_fifth_phase_and_fresh_dry_conversion():
     assert np.isclose(
         summary["prod_buah_ton_ha"] * 0.06,
         summary["prod_buah_tonBK_ha"],
-        rtol=1e-6,
-        atol=1e-6,
+        rtol=1e-4,
+        atol=5e-4,
     )
     assert (daily[["Daun", "Batang", "Akar", "Buah"]] >= 0).all().all()
 

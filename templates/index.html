@@ -759,7 +759,23 @@
       <div id="tab-validasi" class="tab-pane hidden space-y-5 sm:space-y-6">
         <div>
           <h2 class="text-xl sm:text-2xl font-extrabold text-slate-900">Validasi Model vs Produktivitas BPS</h2>
-          <p class="text-xs text-slate-500 font-medium">Perbandingan hasil simulasi buah segar dengan data produktivitas BPS 2022–2024. Tanggal tanam 1 April dan parameter manual mengikuti notebook.</p>
+          <p class="text-xs text-slate-500 font-medium">Perbandingan hasil simulasi buah segar dengan data aktual BPS 2022–2024. Tanggal tanam 1 April dan parameter manual dari Data Model.</p>
+        </div>
+        <div class="bg-white border border-slate-200/70 rounded-2xl sm:rounded-3xl p-4 sm:p-5 shadow-sm space-y-3">
+          <div>
+            <h3 class="text-xs font-bold text-slate-800 uppercase tracking-wider">Gunakan Data Model</h3>
+            <p class="text-[11px] text-slate-500 mt-1">Unggah data iklim Bogor dan Garut periode 2015–2024 yang digunakan pada Data Model agar perhitungan validasi memakai input yang sama.</p>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label class="text-[11px] font-semibold text-slate-600">Data iklim Bogor
+              <input id="validationBogorFile" type="file" accept=".xlsx,.xls,.csv" class="block w-full mt-1 text-xs font-normal">
+            </label>
+            <label class="text-[11px] font-semibold text-slate-600">Data iklim Garut
+              <input id="validationGarutFile" type="file" accept=".xlsx,.xls,.csv" class="block w-full mt-1 text-xs font-normal">
+            </label>
+          </div>
+          <button onclick="runValidationWithUploads()" class="bg-brand-teal hover:bg-brand-tealHover text-white text-xs font-bold px-4 py-2.5 rounded-xl transition">Hitung ulang validasi</button>
+          <span id="validationUploadStatus" class="text-[10px] text-slate-500 ml-2">Pilih kedua file untuk validasi yang setara dengan Data Model.</span>
         </div>
         <div class="bg-white border border-slate-200/70 rounded-2xl sm:rounded-3xl p-4 sm:p-5 shadow-sm space-y-3">
           <div class="flex items-center justify-between"><h3 class="text-xs font-bold text-slate-800 uppercase tracking-wider">Produktivitas aktual dan simulasi (ton/ha)</h3><span class="text-[10px] text-slate-500">Bogor & Garut</span></div>
@@ -2171,56 +2187,93 @@
       });
     }
 
-    // Validation: perbandingan BPS dan simulasi notebook
+    // Validation: perbandingan data aktual BPS dan hasil simulasi
     let chartValidasiInst = null;
-    async function loadValidationData() {
+
+    function renderValidationData(data) {
       const metricsEl = document.getElementById('validationMetrics');
       const tbody = document.getElementById('tableHistorical');
+      const rows = (data.validation || []).filter(r => !r.error);
+      tbody.innerHTML = '';
+      rows.forEach(r => {
+        const tr = document.createElement('tr');
+        [r.lokasi, r.tahun, Number(r.aktual_ton_ha).toFixed(2), Number(r.simulasi_ton_ha).toFixed(2), r.hst_panen].forEach(v => {
+          const td = document.createElement('td'); td.className = 'py-2.5 px-3'; td.textContent = v; tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      });
+
+      metricsEl.innerHTML = '';
+      (data.metrics || []).forEach(m => {
+        const card = document.createElement('div');
+        card.className = 'rounded-2xl border border-slate-200 bg-white p-4';
+        const title = document.createElement('div'); title.className = 'text-xs font-bold text-slate-800'; title.textContent = m.lokasi + ' • ' + m.n + ' tahun';
+        const line = document.createElement('div'); line.className = 'grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3 text-center';
+        [['R²',m.r2],['Korelasi r',m.korelasi],['RMSE',m.rmse_ton_ha],['MAE',m.mae_ton_ha]].forEach(([label,val]) => {
+          const cell=document.createElement('div');
+          const l=document.createElement('div'); l.className='text-[10px] text-slate-500'; l.textContent=label;
+          const v=document.createElement('div'); v.className='mt-1 text-sm font-bold font-mono text-slate-900'; v.textContent=val == null ? '—' : Number(val).toFixed(3);
+          cell.append(l,v); line.appendChild(cell);
+        });
+        card.append(title,line); metricsEl.appendChild(card);
+      });
+      if (!(data.metrics || []).length) metricsEl.textContent = 'Metrik belum dapat dihitung. Periksa data iklim dan data aktual.';
+      document.getElementById('validationMethodNote').textContent = data.method_note || '';
+
+      const years = [2022, 2023, 2024];
+      const byLocation = (loc, key) => years.map(y => {
+        const row = rows.find(r => r.lokasi === loc && Number(r.tahun) === y);
+        return row ? Number(row[key]) : null;
+      });
+      const ctx = document.getElementById('chartValidasiBiomassa');
+      if (ctx) {
+        if (chartValidasiInst) chartValidasiInst.destroy();
+        chartValidasiInst = new Chart(ctx.getContext('2d'), {
+          type: 'line',
+          data: { labels: years, datasets: [
+            { label: 'Bogor • Aktual BPS', data: byLocation('Bogor','aktual_ton_ha'), borderColor: '#0284C7', backgroundColor: '#0284C7', tension: 0.15, pointRadius: 4 },
+            { label: 'Bogor • Data Model', data: byLocation('Bogor','simulasi_ton_ha'), borderColor: '#0A594E', backgroundColor: '#0A594E', borderDash: [5,4], tension: 0.15, pointRadius: 4 },
+            { label: 'Garut • Aktual BPS', data: byLocation('Garut','aktual_ton_ha'), borderColor: '#D97706', backgroundColor: '#D97706', tension: 0.15, pointRadius: 4 },
+            { label: 'Garut • Data Model', data: byLocation('Garut','simulasi_ton_ha'), borderColor: '#BE123C', backgroundColor: '#BE123C', borderDash: [5,4], tension: 0.15, pointRadius: 4 }
+          ]},
+          options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'top', labels: { boxWidth: 10, font: { size: 10 } } } }, scales: { y: { title: { display: true, text: 'Produktivitas (ton/ha)' } }, x: { title: { display: true, text: 'Tahun' } } } }
+        });
+      }
+    }
+
+    async function loadValidationData() {
+      const metricsEl = document.getElementById('validationMetrics');
       try {
         const res = await fetch('/api/validation');
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || 'Gagal mengambil data validasi.');
-        const rows = (data.validation || []).filter(r => !r.error);
-        tbody.innerHTML = '';
-        rows.forEach(r => {
-          const tr = document.createElement('tr');
-          [r.lokasi, r.tahun, Number(r.aktual_ton_ha).toFixed(2), Number(r.simulasi_ton_ha).toFixed(2), r.hst_panen].forEach(v => {
-            const td = document.createElement('td'); td.className = 'py-2.5 px-3'; td.textContent = v; tr.appendChild(td);
-          });
-          tbody.appendChild(tr);
-        });
-        metricsEl.innerHTML = '';
-        (data.metrics || []).forEach(m => {
-          const card = document.createElement('div');
-          card.className = 'rounded-2xl border border-slate-200 bg-white p-4';
-          const title = document.createElement('div'); title.className = 'text-xs font-bold text-slate-800'; title.textContent = m.lokasi;
-          const line = document.createElement('div'); line.className = 'grid grid-cols-3 gap-2 mt-3 text-center';
-          [['R² korelasi²',m.r2_korelasi_kuadrat],['RMSE',m.rmse_ton_ha],['MAE',m.mae_ton_ha]].forEach(([label,val]) => {
-            const cell=document.createElement('div');
-            const l=document.createElement('div'); l.className='text-[10px] text-slate-500'; l.textContent=label;
-            const v=document.createElement('div'); v.className='mt-1 text-sm font-bold font-mono text-slate-900'; v.textContent=val == null ? '—' : Number(val).toFixed(3);
-            cell.append(l,v); line.appendChild(cell);
-          });
-          card.append(title,line); metricsEl.appendChild(card);
-        });
-        if (!(data.metrics || []).length) metricsEl.textContent = 'Metrik belum dapat dihitung. Periksa ketersediaan data iklim preset.';
-        document.getElementById('validationMethodNote').textContent = data.method_note || '';
-        const chartRows = rows;
-        const labels = chartRows.map(r => r.lokasi + ' ' + r.tahun);
-        const ctx = document.getElementById('chartValidasiBiomassa');
-        if (ctx) {
-          if (chartValidasiInst) chartValidasiInst.destroy();
-          chartValidasiInst = new Chart(ctx.getContext('2d'), {
-            type: 'bar',
-            data: { labels, datasets: [
-              { label: 'Aktual BPS', data: chartRows.map(r => r.aktual_ton_ha), backgroundColor: '#BAE6FD', borderRadius: 5 },
-              { label: 'Simulasi', data: chartRows.map(r => r.simulasi_ton_ha), backgroundColor: '#0A594E', borderRadius: 5 }
-            ]},
-            options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'top' } }, scales: { y: { beginAtZero: true, title: { display: true, text: 'Produktivitas (ton/ha)' } } } }
-          });
-        }
+        renderValidationData(data);
+        document.getElementById('validationUploadStatus').textContent = 'Menampilkan data preset. Unggah kedua file Data Model untuk hasil yang setara dengan notebook.';
       } catch (err) {
         metricsEl.textContent = 'Validasi belum tersedia: ' + err.message;
+      }
+    }
+
+    async function runValidationWithUploads() {
+      const bogor = document.getElementById('validationBogorFile').files[0];
+      const garut = document.getElementById('validationGarutFile').files[0];
+      const status = document.getElementById('validationUploadStatus');
+      if (!bogor || !garut) {
+        status.textContent = 'Pilih file iklim Bogor dan Garut terlebih dahulu.';
+        return;
+      }
+      const form = new FormData();
+      form.append('bogor_file', bogor);
+      form.append('garut_file', garut);
+      status.textContent = 'Menghitung validasi dari Data Model...';
+      try {
+        const res = await fetch('/api/validation', { method: 'POST', body: form });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Validasi gagal.');
+        renderValidationData(data);
+        status.textContent = 'Validasi berhasil dihitung menggunakan kedua file Data Model.';
+      } catch (err) {
+        status.textContent = 'Gagal: ' + err.message;
       }
     }
 

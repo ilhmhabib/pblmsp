@@ -66,10 +66,10 @@ DEFAULT_PARAMS = {
 
 COL_ALIASES = {
     "tgl": ["tgl", "tanggal", "date", "time", "datetime", "waktu"],
-    "suhu": ["suhu", "temp", "temperature", "tavg", "t2m", "suhu_rata"],
+    "suhu": ["suhu", "temp", "temperature", "tavg", "t2m", "suhu_rata", "temperatur"],
     "rh": ["rh", "kelembaban", "humidity", "rh2m", "kelembaban_relatif"],
-    "ch": ["ch", "curah_hujan", "rain", "precip", "precipitation", "hujan"],
-    "Rs": ["rs", "radiasi", "solar_rad", "radiation", "penyinaran", "radiasisurya"],
+    "ch": ["ch", "curah_hujan", "rain", "rainfall", "precip", "precipitation", "hujan"],
+    "Rs": ["rs", "radiasi", "solar_rad", "solar_radiation", "radiation", "penyinaran", "radiasisurya"],
     "angin": ["angin", "wind", "wind_speed", "kecepatan_angin", "u2", "ff"]
 }
 
@@ -91,13 +91,14 @@ def siapkan_data(source, sheet_name=None):
 
     # Pencocokan nama kolom fleksibel
     col_map = {}
-    lower_cols = {str(c).strip().lower(): c for c in df.columns}
+    normalize = lambda value: "".join(ch for ch in str(value).lower() if ch.isalnum())
+    lower_cols = {normalize(c): c for c in df.columns}
 
     for target, aliases in COL_ALIASES.items():
         matched = None
         for alias in aliases:
-            if alias.lower() in lower_cols:
-                matched = lower_cols[alias.lower()]
+            if normalize(alias) in lower_cols:
+                matched = lower_cols[normalize(alias)]
                 break
         if matched:
             col_map[matched] = target

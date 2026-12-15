@@ -3,8 +3,13 @@ name: Model tests
 on:
   push:
     branches: [main, "fix/**"]
+    paths-ignore:
+      - "kalibrasi.json"
   pull_request:
     branches: [main]
+
+permissions:
+  contents: write
 
 jobs:
   test:
@@ -17,3 +22,16 @@ jobs:
       - run: pip install -r requirements.txt pytest
       - run: python -m compileall -q app.py model_simulasi.py kalibrasi.py import_colab.py
       - run: pytest -q
+      - name: Recalculate model evaluation from the repository climate workbook
+        run: python kalibrasi.py
+      - name: Commit refreshed calibration report
+        run: |
+          if git diff --quiet -- kalibrasi.json; then
+            echo "Calibration report is already current."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add kalibrasi.json
+          git commit -m "Recalculate model calibration report"
+          git push

@@ -93,22 +93,24 @@ def siapkan_data(source, sheet_name=None):
         if matched:
             col_map[matched] = target
 
-    if len(col_map) == 6:
+    required = {"tgl", "suhu", "rh", "ch", "Rs", "angin"}
+    if len(col_map) == 6 and set(col_map.values()) == required:
         df = df[list(col_map.keys())].rename(columns=col_map)
-    elif df.shape[1] >= 6:
-        # Fallback layout posisi: Kolom 1..6 jika nama kolom berbeda
-        sub = df.iloc[:, :6].copy()
-        sub.columns = ["tgl", "suhu", "rh", "ch", "Rs", "angin"]
-        df = sub
+    elif df.shape[1] == 6 and not col_map:
+        # Fallback posisi hanya diizinkan bila file tepat enam kolom.
+        df = df.copy()
+        df.columns = ["tgl", "suhu", "rh", "ch", "Rs", "angin"]
     else:
+        missing = sorted(required - set(col_map.values()))
         raise ValueError(
-            f"Data harus memiliki 6 kolom iklim: tgl, suhu, rh, ch, Rs, angin. Ditemukan: {list(df.columns)}"
+            "Kolom iklim tidak teridentifikasi dengan aman. "
+            f"Kolom wajib: tanggal, suhu, RH, curah hujan, radiasi, angin. "
+            f"Kolom yang belum dikenali: {missing}. Kolom file: {list(df.columns)}"
         )
 
-    # Parsing Tanggal
-    df["tgl"] = pd.to_datetime(df["tgl"], errors="coerce")
-    if df["tgl"].isna().any():
-        df = df.dropna(subset=["tgl"])
+    # Parsing tanggal; format hari/bulan/tahun didukung tanpa mengubah ISO.
+    df["tgl"] = pd.to_datetime(df["tgl"], errors="coerce", dayfirst=True)
+    df = df.dropna(subset=["tgl"]).copy()
     df = df.sort_values("tgl").drop_duplicates(subset=["tgl"]).reset_index(drop=True)
 
     # Pembersihan disamakan dengan notebook: seluruh baris dengan
@@ -124,6 +126,25 @@ def siapkan_data(source, sheet_name=None):
     df = df.sort_values("tgl").drop_duplicates(subset=["tgl"]).reset_index(drop=True)
     if df.empty:
         raise ValueError("Tidak ada baris iklim valid setelah pembersihan.")
+
+    # Tolak nilai tak-fisik; jangan diam-diam mengoreksi data sumber.
+    limits = {
+        "suhu": (-30.0, 60.0),
+        "rh": (0.0, 100.0),
+        "ch": (0.0, 1000.0),
+        "Rs": (0.0, 50.0),
+        "angin": (0.0, 75.0),
+    }
+    for col, (lower, upper) in limits.items():
+        invalid = (~np.isfinite(df[col])) | (df[col] < lower) | (df[col] > upper)
+        if invalid.any():
+            sample = df.loc[invalid, ["tgl", col]].head(3).to_dict("records")
+            raise ValueError(
+                f"Nilai {col} di luar rentang pemeriksaan {lower}–{upper}. "
+                f"Contoh baris: {sample}"
+            )
+    if len(df) < 2:
+        raise ValueError("Dataset iklim minimal harus memiliki dua hari valid.")
     return df, imputed_info
 
 
@@ -132,10 +153,56 @@ def simulasi_tomat(P, df_cuaca, tgl_tanam, ps=0.0, prh=0.0, pch=0.0):
     Eksekusi model biofisik simulasi tanaman tomat.
     Mengembalikan: DataFrame hasil harian (HST 1 s.d. Panen) dan dict ringkasan performa.
     """
+    if P is None:
+        P = {}
+    if not isinstance(P, dict):
+        raise ValueError("Parameter model harus berupa dictionary.")
     params = DEFAULT_PARAMS.copy()
     params.update(P)
 
-    tgl_tanam = pd.to_datetime(tgl_tanam)
+    numeric_keys = [
+        "k", "sla", "rue", "tb", "kg", "km", "tu1", "tu2", "tu3", "tu4", "tu5",
+        "LAI_awal", "wbatang_awal", "wakar_awal", "KATawal", "KL", "TLP", "Zr",
+        "runoff_frac", "coef_Ic", "Ic_maks", "U", "alpha", "Alt", "Lat",
+        "tinggi_angin", "Q10", "Q10_ref", "p_deplesi", "kadar_BK_buah"
+    ]
+    for key in numeric_keys:
+        try:
+            value = float(params[key])
+        except (TypeError, ValueError, KeyError):
+            raise ValueError(f"Parameter {key} harus berupa angka.")
+        if not np.isfinite(value):
+            raise ValueError(f"Parameter {key} harus bernilai finite.")
+        params[key] = value
+    if not (0.0 <= params["Lat"] <= 90.0 or -90.0 <= params["Lat"] < 0.0):
+        raise ValueError("Lintang (Lat) harus berada pada rentang -90 hingga 90 derajat.")
+    if params["Alt"] < -500 or params["Alt"] > 9000:
+        raise ValueError("Ketinggian (Alt) di luar rentang pemeriksaan.")
+    if params["sla"] <= 0 or params["rue"] <= 0 or params["Zr"] <= 0:
+        raise ValueError("SLA, RUE, dan kedalaman akar harus lebih besar dari nol.")
+    if params["KL"] <= params["TLP"] or params["TLP"] < 0 or params["KL"] > 1:
+        raise ValueError("Parameter tanah harus memenuhi 0 ≤ TLP < KL ≤ 1.")
+    if not (params["TLP"] <= params["KATawal"] <= 1):
+        raise ValueError("KAT awal harus berada antara TLP dan 1.")
+    if not (0 <= params["runoff_frac"] <= 1 and 0 <= params["p_deplesi"] < 1):
+        raise ValueError("Fraksi limpasan harus 0–1 dan p_deplesi harus 0–1 (eksklusif).")
+    if not (0 < params["kadar_BK_buah"] <= 1):
+        raise ValueError("Kadar bahan kering buah harus berada pada rentang (0, 1].")
+    if params["km"] < 0 or params["kg"] < 0 or params["coef_Ic"] < 0 or params["Ic_maks"] < 0:
+        raise ValueError("Koefisien respirasi/intersepsi tidak boleh negatif.")
+    tu_values = np.array([params[f"tu{i}"] for i in range(1, 6)], dtype=float)
+    if np.any(tu_values <= 0):
+        raise ValueError("Thermal Units setiap fase harus lebih besar dari nol.")
+    partisi_check = np.asarray(params["partisi"], dtype=float)
+    if partisi_check.shape != (5, 4) or np.any(~np.isfinite(partisi_check)) or np.any(partisi_check < 0):
+        raise ValueError("Matriks partisi harus berukuran 5×4 dan berisi nilai nonnegatif.")
+    if not np.allclose(partisi_check.sum(axis=1), 1.0, atol=1e-4):
+        raise ValueError("Jumlah proporsi partisi setiap fase harus sama dengan 1.")
+    kc_check = np.asarray(params["kc_fase"], dtype=float)
+    if kc_check.shape != (5,) or np.any(~np.isfinite(kc_check)) or np.any(kc_check < 0):
+        raise ValueError("kc_fase harus berisi lima nilai nonnegatif.")
+
+    tgl_tanam = pd.to_datetime(tgl_tanam, errors="raise")
     data0 = df_cuaca[df_cuaca["tgl"] >= tgl_tanam].copy().reset_index(drop=True)
     if len(data0) < 2:
         raise ValueError("Data iklim setelah tanggal tanam tidak mencukupi (minimal 2 hari).")

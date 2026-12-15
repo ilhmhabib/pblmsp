@@ -2605,9 +2605,9 @@
         ['annualOld', 'Lama · 4 musim'], ['annualNew', 'Baru · 4 musim'],
         ['old', 'Lama · April'], ['new', 'Baru · April']
       ];
-      const number = value => Number.isFinite(Number(value))
-        ? Number(value).toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-        : '—';
+      const number = value => value === null || value === undefined || value === '' || !Number.isFinite(Number(value))
+        ? '—'
+        : Number(value).toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       function metricRow(values, active = false) {
         const tr = document.createElement('tr');
         if (active) tr.className = 'bg-emerald-50 font-bold text-brand-teal';

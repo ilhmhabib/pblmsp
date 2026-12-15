@@ -9,7 +9,7 @@ import os
 import uvicorn
 import pandas as pd
 from datetime import datetime
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 from fastapi import FastAPI, UploadFile, File, HTTPException, Query
 from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -30,6 +30,7 @@ app.add_middleware(
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 EXCEL_PATH = os.path.join(BASE_DIR, "DATA IKLIM  2016-2025.xlsx")
+BPS_PATH = os.path.join(BASE_DIR, "data_bps_tomat.csv")
 
 # In-memory storage for datasets & last simulation
 PRESET_DATASETS = {}
@@ -38,28 +39,38 @@ LAST_SIMULATION_RESULT = None
 LAST_SUMMARY = None
 
 def init_datasets():
-    """Memuat dataset bawaan Garut dan Bogor ke memory saat aplikasi mulai."""
+    """Memuat dataset preset dengan pencarian nama sheet yang fleksibel."""
     global PRESET_DATASETS
-    if os.path.exists(EXCEL_PATH):
-        try:
-            df_garut, _ = ms.siapkan_data(EXCEL_PATH, sheet_name="DATA IKLIM GARUT")
-            PRESET_DATASETS["garut"] = df_garut
-            df_bogor, _ = ms.siapkan_data(EXCEL_PATH, sheet_name="DATA IKLIM BOGOR")
-            PRESET_DATASETS["bogor"] = df_bogor
-            print("Berhasil memuat dataset Garut (", len(df_garut), "hari) dan Bogor (", len(df_bogor), "hari).")
-        except Exception as e:
-            print("Peringatan saat inisialisasi data:", e)
+    if not os.path.exists(EXCEL_PATH):
+        print("Dataset preset tidak ditemukan:", EXCEL_PATH)
+        return
+    try:
+        xls = pd.ExcelFile(EXCEL_PATH)
+        for lokasi in ("bogor", "garut"):
+            sheet = next((sh for sh in xls.sheet_names if lokasi in sh.lower()), None)
+            if sheet:
+                frame, _ = ms.siapkan_data(EXCEL_PATH, sheet_name=sheet)
+                PRESET_DATASETS[lokasi] = frame
+                print(f"Preset {lokasi}: {len(frame)} hari dari sheet {sheet}.")
+    except Exception as exc:
+        print("Peringatan saat inisialisasi data:", exc)
 
 init_datasets()
 
 
 class SimulationRequest(BaseModel):
     source: str = "garut"
-    tgl_tanam: str = "2015-01-01"
+    tgl_tanam: str = "2016-04-01"
     psuhu: float = 0.0
     prh: float = 0.0
     pch: float = 0.0
     params: Optional[Dict[str, Any]] = None
+    climate_data: Optional[List[Dict[str, Any]]] = None
+
+
+class ExportRequest(BaseModel):
+    daily: Dict[str, List[Any]]
+    summary: Dict[str, Any]
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -79,9 +90,15 @@ async def run_simulation_api(req: SimulationRequest):
 
     # Pilih sumber dataset
     if req.source == "custom":
-        if CUSTOM_DATASET is None:
-            raise HTTPException(status_code=400, detail="Belum ada dataset custom yang diunggah.")
-        df_cuaca = CUSTOM_DATASET
+        if req.climate_data:
+            try:
+                df_cuaca, _ = ms.siapkan_data(pd.DataFrame(req.climate_data))
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=f"Dataset iklim tidak valid: {exc}")
+        elif CUSTOM_DATASET is not None:
+            df_cuaca = CUSTOM_DATASET
+        else:
+            raise HTTPException(status_code=400, detail="Dataset custom tidak tersedia. Unggah ulang dataset iklim.")
     elif req.source == "bogor":
         df_cuaca = PRESET_DATASETS.get("bogor")
     else:
@@ -95,10 +112,10 @@ async def run_simulation_api(req: SimulationRequest):
     # Koordinat otomatis sesuai lokasi jika tidak di-override
     if req.source == "bogor" and "Alt" not in user_params:
         user_params["Alt"] = 260.0
-        user_params["Lat"] = -6.5950
-    elif req.source == "garut" and "Alt" not in user_params:
-        user_params["Alt"] = 717.0
-        user_params["Lat"] = -7.3895
+        user_params["Lat"] = -6.700014
+    elif req.source == "garut":
+        user_params.setdefault("Alt", 717.0)
+        user_params.setdefault("Lat", -7.389500)
 
     try:
         df_hasil, summary = ms.simulasi_tomat(
@@ -188,13 +205,15 @@ async def upload_custom_dataset(file: UploadFile = File(...)):
     date_min = clean_df["tgl"].min().strftime("%Y-%m-%d")
     date_max = clean_df["tgl"].max().strftime("%Y-%m-%d")
 
+    records = clean_df.assign(tgl=clean_df["tgl"].dt.strftime("%Y-%m-%d")).to_dict(orient="records")
     return {
         "status": "success",
         "filename": file.filename,
         "rows": len(clean_df),
         "date_min": date_min,
         "date_max": date_max,
-        "imputed": imputed_info
+        "imputed": imputed_info,
+        "climate_data": records
     }
 
 

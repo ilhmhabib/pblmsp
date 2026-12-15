@@ -35,6 +35,17 @@ def load(folder):
     for site in ['Garut', 'Bogor']:
         yearly = evaluation['Error_Per_Tahun'].query('site == @site').sort_values('year')
         summary, = evaluation['Ringkasan_Lokasi'].query('site == @site').to_dict('records')
+        observed = yearly.bps.to_numpy(dtype=float)
+        predicted = yearly.colab.to_numpy(dtype=float)
+        residual = predicted - observed
+        ss_tot = float(np.sum((observed - observed.mean()) ** 2))
+        summary['r2'] = float(1 - np.sum(residual ** 2) / ss_tot) if ss_tot > 0 else None
+        summary['pearson_r'] = (
+            float(np.corrcoef(predicted, observed)[0, 1])
+            if len(observed) >= 2 and np.std(predicted) > 0 and np.std(observed) > 0
+            else None
+        )
+        summary['n'] = int(len(observed))
         report[site] = dict(rows=yearly.to_dict('records'), summary=summary)
         for year in range(2015, 2025):
             season = data.query('Lokasi == @site and Tahun == @year')

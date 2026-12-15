@@ -1823,12 +1823,12 @@
       document.getElementById('periodText').textContent = `HST 1 (${d.Tanggal[0]}) - HST ${s.hst_panen} (${s.tanggal_panen})`;
       
       // Floating KPI Badge
-      document.getElementById('kpiBuahValue').innerHTML = `${s.prod_buah_ton_ha.toFixed(3)} <span class="text-[10px] sm:text-xs font-semibold text-slate-500">ton/ha</span>`;
+      document.getElementById('kpiBuahValue').innerHTML = `${s.prod_buah_ton_ha.toFixed(3)} <span class="text-[10px] sm:text-xs font-semibold text-slate-500">ton segar/ha</span>`;
       document.getElementById('kpiBuahSubtitle').textContent = 'Produksi Buah Masak';
 
       // Organ Rows
       document.getElementById('rowBuahGram').textContent = s.biomassa_buah_g.toFixed(2) + ' g';
-      document.getElementById('rowBuahTon').textContent = s.prod_buah_ton_ha.toFixed(3) + ' ton/ha';
+      document.getElementById('rowBuahTon').textContent = s.prod_buah_ton_ha.toFixed(3) + ' ton segar/ha';
 
       document.getElementById('rowDaunGram').textContent = s.biomassa_daun_g.toFixed(2) + ' g';
       document.getElementById('rowDaunTon').textContent = s.prod_daun_ton_ha.toFixed(3) + ' ton/ha';
@@ -1883,7 +1883,7 @@
       document.getElementById('compHSTDelta').textContent = diffHST === 0 ? 'Sama dengan baseline' : (diffHST > 0 ? `+${diffHST} hari (terlambat)` : `${diffHST} hari (panen maju)`);
       document.getElementById('compHSTDelta').className = diffHST === 0 ? 'text-[10px] sm:text-[11px] font-bold text-slate-500 mt-0.5 truncate' : (diffHST < 0 ? 'text-[10px] sm:text-[11px] font-bold text-amber-600 mt-0.5 truncate' : 'text-[10px] sm:text-[11px] font-bold text-blue-600 mt-0.5 truncate');
 
-      document.getElementById('compBuah').textContent = `${s.prod_buah_ton_ha.toFixed(3)} t/ha`;
+      document.getElementById('compBuah').textContent = `${s.prod_buah_ton_ha.toFixed(3)} t segar/ha`;
       const diffBuah = s.prod_buah_ton_ha - base.prod_buah_ton_ha;
       document.getElementById('compBuahDelta').textContent = diffBuah === 0 ? 'Sama dengan baseline' : (diffBuah > 0 ? `+${diffBuah.toFixed(3)} ton/ha (naik)` : `${diffBuah.toFixed(3)} ton/ha (turun)`);
       document.getElementById('compBuahDelta').className = diffBuah === 0 ? 'text-[10px] sm:text-[11px] font-bold text-slate-500 mt-0.5 truncate' : (diffBuah > 0 ? 'text-[10px] sm:text-[11px] font-bold text-emerald-600 mt-0.5 truncate' : 'text-[10px] sm:text-[11px] font-bold text-rose-600 mt-0.5 truncate');

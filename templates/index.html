@@ -1694,6 +1694,7 @@
   <!-- JavaScript Application Controller -->
   <script>
     let currentSimulation = null;
+    let uploadedClimateData = null;
     let mainChartInstance = null;
     let currentMainMetric = 'buah';
 
@@ -1853,8 +1854,12 @@
     function onDatasetChange() {
       const src = document.getElementById('datasetSource').value;
       if (src === 'custom') {
-        byId('datasetSource').value = currentSimulation?.site || lastStation;
-        openUploadModal();
+        if (uploadedClimateData?.length) {
+          runSimulation();
+        } else {
+          byId('datasetSource').value = currentSimulation?.site || lastStation;
+          openUploadModal();
+        }
       } else {
         lastStation = src;
         byId('tglTanam').min = '2015-01-01';
@@ -1888,8 +1893,9 @@
         const res = await fetch('/api/upload', { method: 'POST', body: formData });
         const data = await res.json();
         if (data.status === 'success') {
+          uploadedClimateData = data.climate_data || null;
           statusDiv.className = 'p-3 rounded-2xl text-xs font-semibold bg-emerald-50 text-emerald-800 block';
-          statusDiv.innerHTML = `Berhasil! Rentang: ${data.date_min} s.d. ${data.date_max} (${data.rows} hari).`;
+          statusDiv.textContent = `Berhasil! Rentang: ${data.date_min} s.d. ${data.date_max} (${data.rows} hari valid).`;
           
           const tglInput = document.getElementById('tglTanam');
           tglInput.min = data.date_min;
@@ -1921,7 +1927,13 @@
       try {
         const {site, year} = currentSimulation;
         const query = site ? '?' + new URLSearchParams({site, year}) : '';
-        const res = await fetch(`/api/export/${format}${query}`);
+        const res = site
+          ? await fetch(`/api/export/${format}${query}`)
+          : await fetch(`/api/export/${format}`, {
+              method: 'POST',
+              headers: {'Content-Type': 'application/json'},
+              body: JSON.stringify({daily: currentSimulation.daily, summary: currentSimulation.summary})
+            });
         if (!res.ok) throw new Error('Gagal mengunduh file.');
         const blob = await res.blob();
         const url = window.URL.createObjectURL(blob);
@@ -2059,7 +2071,10 @@
         const res = isColab() ? await fetch(`/api/colab/${source}/${byId('colabYear').value}`) : await fetch('/api/simulate', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({ source, tgl_tanam, psuhu, prh, pch_pct: pch, params })
+          body: JSON.stringify({
+            source, tgl_tanam, psuhu, prh, pch_pct: pch, params,
+            climate_data: source === 'custom' ? uploadedClimateData : null
+          })
         });
         const data = await res.json();
         if (requestId !== simulationRequestId) return;

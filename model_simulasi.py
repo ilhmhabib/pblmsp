@@ -10,32 +10,32 @@ from datetime import datetime
 
 DEFAULT_PARAMS = {
     # Parameter Tanaman
-    "k": 0.67,             # Koefisien pemadaman tajuk
-    "sla": 203.0,          # Specific Leaf Area (cm2/g)
-    "rue": 1.05,           # Radiation Use Efficiency (g/MJ)
+    "k": 0.75,             # Koefisien pemadaman tajuk
+    "sla": 223.61,         # Specific Leaf Area (cm2/g)
+    "rue": 0.80,           # Radiation Use Efficiency (g/MJ)
     "tb": 10.0,            # Suhu dasar (°C)
     "kg": 0.70,            # Koefisien respirasi pertumbuhan
-    "km": 0.00042,         # Koefisien respirasi pemeliharaan
+    "km": 0.005,           # Koefisien respirasi pemeliharaan
     "tu1": 324.0,          # Thermal Units Fase 1 (Bibit)
     "tu2": 250.0,          # Thermal Units Fase 2 (Vegetatif cepat)
     "tu3": 323.0,          # Thermal Units Fase 3 (Pembungaan)
     "tu4": 298.0,          # Thermal Units Fase 4 (Pembesaran buah)
     "tu5": 361.0,          # Thermal Units Fase 5 (Pematangan)
-    "LAI_awal": 1.2,       # Leaf Area Index awal
+    "LAI_awal": 5.21,      # Leaf Area Index awal
     "wbatang_awal": 112.2, # Bobot batang awal (g BK/m2)
     "wakar_awal": 9.9,     # Bobot akar awal (g BK/m2)
-    "bobot_fase": [0.15, 0.25, 0.15, 0.45], # Bobot indeks perkembangan s (4 fase)
+    "bobot_fase": [0.208, 0.160, 0.207, 0.191, 0.234], # Proporsi TU lima fase
     "partisi": [
-        [0.40, 0.35, 0.25, 0.00], # Fase 1: Daun, Batang, Akar, Buah
-        [0.40, 0.35, 0.25, 0.00], # Fase 2
-        [0.30, 0.30, 0.20, 0.20], # Fase 3
-        [0.15, 0.20, 0.15, 0.50], # Fase 4
-        [0.05, 0.10, 0.10, 0.75]  # Fase 5
+        [0.6525, 0.2175, 0.1300, 0.0000], # Fase 1: Daun, Batang, Akar, Buah
+        [0.4500, 0.4500, 0.1000, 0.0000], # Fase 2
+        [0.5040, 0.2160, 0.0800, 0.2000], # Fase 3
+        [0.4200, 0.1700, 0.0600, 0.3500], # Fase 4
+        [0.3562, 0.1613, 0.0400, 0.4425]  # Fase 5
     ],
     # Parameter Tanah & Neraca Air
-    "KATawal": 0.13,       # Kadar air tanah awal (fraksi volume)
-    "KL": 0.343,           # Kapasitas Lapang (fraksi volume)
-    "TLP": 0.1108,         # Titik Layu Permanen (fraksi volume)
+    "KATawal": 0.50,       # Kadar air tanah awal (fraksi volume)
+    "KL": 0.5662,          # Kapasitas Lapang (fraksi volume)
+    "TLP": 0.4267,         # Titik Layu Permanen (fraksi volume)
     "Zr": 700.0,           # Kedalaman perakaran efektif (mm)
     "runoff_frac": 0.15,   # Fraksi limpasan permukaan (0-1)
     "coef_Ic": 0.2,        # Koefisien intersepsi tajuk
@@ -43,11 +43,16 @@ DEFAULT_PARAMS = {
     "U": 8.0,              # Ambang evaporasi Ritchie tahap 1 (mm)
     "alpha": 3.5,          # Koefisien Ritchie tahap 2 (mm/akar hari)
     "reset_hujan": 5.0,    # Infiltrasi minimal pengeringan reset (mm)
-    "kc_fase": [0.60, 1.15, 0.70, 0.70], # Kc untuk 4 fase
+    "kc_fase": [0.45, 0.90, 1.15, 1.15, 0.80], # Kc untuk 5 fase
     # Parameter Geografis (Default Garut)
     "Alt": 717.0,          # Ketinggian tempat (m dpl)
     "Lat": -7.3895,        # Lintang wilayah (derajat)
-    "tinggi_angin": 2.0    # Ketinggian anemometer (m)
+    "tinggi_angin": 2.0,   # Ketinggian anemometer (m)
+    "kg_adalah_efisiensi": True,
+    "Q10": 1.4,
+    "Q10_ref": 20.0,
+    "p_deplesi": 0.40,
+    "kadar_BK_buah": 0.06
 }
 
 COL_ALIASES = {
@@ -106,23 +111,19 @@ def siapkan_data(source, sheet_name=None):
         df = df.dropna(subset=["tgl"])
     df = df.sort_values("tgl").drop_duplicates(subset=["tgl"]).reset_index(drop=True)
 
-    # Konversi numerik & Imputasi
+    # Pembersihan disamakan dengan notebook: seluruh baris dengan
+    # tanggal atau variabel iklim kosong dibuang, bukan diimputasi.
     imputed_info = {}
-    for col in ["suhu", "rh", "Rs", "angin"]:
+    for col in ["suhu", "rh", "ch", "Rs", "angin"]:
         df[col] = pd.to_numeric(df[col], errors="coerce")
-        null_count = df[col].isna().sum()
-        imputed_info[col] = int(null_count)
-        if null_count > 0:
-            mean_val = df[col].mean()
-            if np.isnan(mean_val):
-                raise ValueError(f"Tidak ada nilai valid untuk kolom {col}.")
-            df[col] = df[col].fillna(mean_val)
+        imputed_info[col] = int(df[col].isna().sum())
 
-    # Imputasi curah hujan: NA -> 0
-    df["ch"] = pd.to_numeric(df["ch"], errors="coerce")
-    imputed_info["ch"] = int(df["ch"].isna().sum())
-    df["ch"] = df["ch"].fillna(0.0)
-
+    missing_before = len(df)
+    df = df.dropna(subset=["tgl", "suhu", "rh", "ch", "Rs", "angin"])
+    imputed_info["baris_dihapus"] = int(missing_before - len(df))
+    df = df.sort_values("tgl").drop_duplicates(subset=["tgl"]).reset_index(drop=True)
+    if df.empty:
+        raise ValueError("Tidak ada baris iklim valid setelah pembersihan.")
     return df, imputed_info
 
 
@@ -174,15 +175,18 @@ def simulasi_tomat(P, df_cuaca, tgl_tanam, ps=0.0, prh=0.0, pch=0.0):
 
     # Penentuan Fase (1-indexed fase 1-5, di R: pmin(4L, findInterval(TU_kumul, batas, rightmost.closed=TRUE)))
     # Di R, findInterval(TU_kumul, batas, rightmost.closed=TRUE) menghasilkan interval index 1..5
-    fase_idx_raw = np.searchsorted(batas, tu_kumul, side="right")  # 1..5
-    fase_idx = np.clip(fase_idx_raw, 1, 4)  # 1..4 untuk indeks parameter 4-fase
-    fase_display = np.clip(fase_idx_raw, 1, 5)
+    fase_idx = np.clip(
+        np.searchsorted(batas, tu_kumul, side="right") - 1,
+        0, 4
+    )  # indeks 0..4 untuk seluruh parameter lima fase
+    fase_display = fase_idx + 1
 
-    bobot_fase = np.array(params["bobot_fase"], dtype=float)
+    # Bobot fase perkembangan s mengikuti proporsi thermal unit Colab.
+    bobot_fase = tu / tu_total
     awal_s = np.concatenate(([0.0], np.cumsum(bobot_fase)))
 
     # Indeks perkembangan s (0..1)
-    fase_zero = fase_idx - 1
+    fase_zero = fase_idx
     prop_fase = np.clip((tu_kumul - batas[fase_zero]) / tu[fase_zero], 0.0, 1.0)
     s = awal_s[fase_zero] + bobot_fase[fase_zero] * prop_fase
     s[-1] = 1.0
@@ -271,13 +275,13 @@ def simulasi_tomat(P, df_cuaca, tgl_tanam, ps=0.0, prh=0.0, pch=0.0):
         den_eto = Delta + gamma * (1.0 + 0.34 * u2)
         ETo[i] = max(0.0, num_eto / den_eto)
 
-        current_fase_idx = fase_idx[i] - 1  # 0..3
+        current_fase_idx = fase_idx[i]  # 0..4
         kc[i] = kc_fase[current_fase_idx]
         etc[i] = kc[i] * ETo[i]
 
         # 3. Neraca Air Tanah (Ritchie Model)
         lailama = lai[i - 1]
-        ic[i] = min(CH, coef_Ic * lailama if lailama <= 3.0 else Ic_maks)
+        ic[i] = min(CH, coef_Ic * min(lailama, Ic_maks))
         ch_ef[i] = CH - ic[i]
         ro[i] = runoff_frac * ch_ef[i]
         infiltrasi[i] = ch_ef[i] - ro[i]
@@ -304,7 +308,7 @@ def simulasi_tomat(P, df_cuaca, tgl_tanam, ps=0.0, prh=0.0, pch=0.0):
         if E1_kumul < U:
             E1_kumul += ea[i]
 
-        faktor_air = np.clip(air_bisa_diambil / (S_fc - S_wp), 0.0, 1.0)
+        faktor_air = np.clip(air_bisa_diambil / ((1.0 - float(params["p_deplesi"])) * (S_fc - S_wp)), 0.0, 1.0)
         ta[i] = min(tm[i] * faktor_air, max(0.0, air_bisa_diambil - ea[i]))
         wdf[i] = (ta[i] / tm[i]) if tm[i] > 1e-12 else 1.0
 
@@ -315,10 +319,16 @@ def simulasi_tomat(P, df_cuaca, tgl_tanam, ps=0.0, prh=0.0, pch=0.0):
         Qint[i] = Rs[i] * (1.0 - np.exp(-k_ext * lailama))
         dW[i] = rue * Qint[i]
         Ba[i] = dW[i] * wdf[i]
-        Rg[i] = kg * Ba[i]
-        Bnet = Ba[i] - Rg[i]
+        if bool(params["kg_adalah_efisiensi"]):
+            Bnet = kg * Ba[i]
+            Rg[i] = Ba[i] - Bnet
+        else:
+            Rg[i] = kg * Ba[i]
+            Bnet = Ba[i] - Rg[i]
 
-        Q10 = 2.0 ** ((T - 20.0) / 10.0)
+        Q10 = float(params["Q10"]) ** (
+            (T - float(params["Q10_ref"])) / 10.0
+        )
         Wlama = np.array([wdaun[i - 1], wbatang[i - 1], wakar[i - 1], wbuah[i - 1]])
         partisi_fase = partisi[current_fase_idx]
         alokasi = Bnet * partisi_fase
@@ -395,7 +405,10 @@ def simulasi_tomat(P, df_cuaca, tgl_tanam, ps=0.0, prh=0.0, pch=0.0):
     ringkasan = {
         "hst_panen": int(HST[-1]),
         "tanggal_panen": str(data["tgl"].iloc[-1].strftime("%d %b %Y")),
-        "prod_buah_ton_ha": float(np.round(0.01 * wbuah[-1], 3)),
+        "prod_buah_tonBK_ha": float(np.round(0.01 * wbuah[-1], 3)),
+        "prod_buah_ton_ha": float(np.round(
+            (0.01 * wbuah[-1]) / float(params["kadar_BK_buah"]), 3
+        )),
         "prod_daun_ton_ha": float(np.round(0.01 * wdaun[-1], 3)),
         "prod_batang_ton_ha": float(np.round(0.01 * wbatang[-1], 3)),
         "prod_akar_ton_ha": float(np.round(0.01 * wakar[-1], 3)),

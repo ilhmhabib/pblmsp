@@ -19,10 +19,22 @@ TEST = range(2022, 2025)
 
 
 def metrics(predicted, observed):
-    error = np.asarray(predicted) - observed
-    rmse = np.sqrt(np.mean(error ** 2))
-    return dict(rmse=rmse, nrmse=100 * rmse / np.mean(observed),
-                mae=np.mean(abs(error)), bias=np.mean(error))
+    predicted = np.asarray(predicted, dtype=float)
+    observed = np.asarray(observed, dtype=float)
+    if predicted.shape != observed.shape or predicted.size == 0:
+        raise ValueError("Prediksi dan observasi harus memiliki ukuran sama dan tidak kosong.")
+    if not np.isfinite(predicted).all() or not np.isfinite(observed).all():
+        raise ValueError("Metrik tidak dapat dihitung dari nilai non-finite.")
+    error = predicted - observed
+    rmse = float(np.sqrt(np.mean(error ** 2)))
+    ss_tot = float(np.sum((observed - np.mean(observed)) ** 2))
+    r2 = float(1 - np.sum(error ** 2) / ss_tot) if ss_tot > 0 else None
+    pearson = float(np.corrcoef(predicted, observed)[0, 1]) if (
+        predicted.size >= 2 and np.std(predicted) > 0 and np.std(observed) > 0
+    ) else None
+    return dict(rmse=rmse, nrmse=float(100 * rmse / np.mean(observed)),
+                mae=float(np.mean(np.abs(error))), bias=float(np.mean(error)),
+                r2=r2, pearson_r=pearson, n=int(predicted.size))
 
 
 def simulate(weather, site, year, params, month=4):

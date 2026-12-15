@@ -92,16 +92,16 @@ def siapkan_data(source, sheet_name=None):
     # Pencocokan nama kolom fleksibel
     col_map = {}
     normalize = lambda value: "".join(ch for ch in str(value).lower() if ch.isalnum())
-    lower_cols = {normalize(c): c for c in df.columns}
+    normalized_cols = [(normalize(c), c) for c in df.columns]
 
     for target, aliases in COL_ALIASES.items():
-        matched = None
-        for alias in aliases:
-            if normalize(alias) in lower_cols:
-                matched = lower_cols[normalize(alias)]
-                break
-        if matched:
-            col_map[matched] = target
+        alias_keys = [normalize(alias) for alias in aliases]
+        candidates = [
+            original for normalized, original in normalized_cols
+            if any(normalized == alias or normalized.startswith(alias) for alias in alias_keys)
+        ]
+        if len(candidates) == 1:
+            col_map[candidates[0]] = target
 
     required = {"tgl", "suhu", "rh", "ch", "Rs", "angin"}
     if len(col_map) == 6 and set(col_map.values()) == required:

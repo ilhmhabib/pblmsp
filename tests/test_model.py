@@ -74,6 +74,7 @@ def test_climate_validation_rejects_out_of_range_humidity():
 
 def test_climate_parser_does_not_guess_columns_in_wide_file():
     frame = weather_frame(5)
+    frame.columns = ["kolom_" + str(i) for i in range(frame.shape[1])]
     frame.insert(0, "nomor", np.arange(5))
     try:
         ms.siapkan_data(frame)

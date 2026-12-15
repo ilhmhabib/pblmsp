@@ -8,6 +8,7 @@ import io
 import os
 import uvicorn
 import pandas as pd
+import numpy as np
 from datetime import datetime
 from typing import Dict, Any, Optional, List
 from fastapi import FastAPI, UploadFile, File, HTTPException, Query
@@ -219,50 +220,82 @@ async def upload_custom_dataset(file: UploadFile = File(...)):
 
 @app.get("/api/validation")
 async def get_validation_data():
-    """Mengambil data riil observasi biomassa dan statistik produksi historis."""
-    historical = []
-    if os.path.exists(EXCEL_PATH):
-        try:
-            df_panen = pd.read_excel(EXCEL_PATH, sheet_name="LUAS PANEN ").dropna(subset=["Tahun"])
-            df_prod = pd.read_excel(EXCEL_PATH, sheet_name="PRODUKSI").dropna(subset=["Tahun"])
+    """Validasi produktivitas 2022-2024 dengan parameter manual yang sama seperti notebook."""
+    if not os.path.exists(BPS_PATH):
+        raise HTTPException(status_code=500, detail="File data BPS tidak ditemukan.")
+    bps = pd.read_csv(BPS_PATH)
+    validation_rows = []
+    metrics = []
 
-            merged = pd.merge(df_panen, df_prod, on="Tahun")
-            for _, r in merged.iterrows():
-                historical.append({
-                    "tahun": int(r["Tahun"]),
-                    "garut_ha": float(r.get("Garut( ha)", 0)),
-                    "garut_ton": float(r.get("Garut (ton)", 0)),
-                    "bogor_ha": float(r.get("Bogor (ha)", 0)),
-                    "bogor_ton": float(r.get("Bogor (ton)", 0)),
+    for lokasi in ("Bogor", "Garut"):
+        source = lokasi.lower()
+        iklim = PRESET_DATASETS.get(source)
+        if iklim is None:
+            continue
+        for tahun in (2022, 2023, 2024):
+            actual_row = bps[(bps["Lokasi"] == lokasi) & (bps["Tahun"] == tahun)]
+            if actual_row.empty:
+                continue
+            try:
+                _, summary = ms.simulasi_tomat(
+                    P={},
+                    df_cuaca=iklim,
+                    tgl_tanam=f"{tahun}-04-01",
+                    ps=0.0, prh=0.0, pch=0.0
+                )
+                validation_rows.append({
+                    "lokasi": lokasi,
+                    "tahun": tahun,
+                    "tanggal_tanam": f"{tahun}-04-01",
+                    "hst_panen": summary["hst_panen"],
+                    "aktual_ton_ha": float(actual_row.iloc[0]["Produktivitas_BPS_ton_ha"]),
+                    "simulasi_ton_ha": float(summary["prod_buah_ton_ha"])
                 })
-        except Exception as e:
-            print("Gagal membaca data historis:", e)
+            except Exception as exc:
+                validation_rows.append({
+                    "lokasi": lokasi, "tahun": tahun,
+                    "error": str(exc)
+                })
+
+    for lokasi in ("Bogor", "Garut"):
+        rows = [r for r in validation_rows if r.get("lokasi") == lokasi and "error" not in r]
+        if len(rows) >= 2:
+            actual = [r["aktual_ton_ha"] for r in rows]
+            predicted = [r["simulasi_ton_ha"] for r in rows]
+            corr = pd.Series(actual).corr(pd.Series(predicted))
+            metrics.append({
+                "lokasi": lokasi,
+                "n": len(rows),
+                "r2_korelasi_kuadrat": float(corr ** 2) if pd.notna(corr) else None,
+                "rmse_ton_ha": float((sum((a-b)**2 for a,b in zip(actual,predicted))/len(rows))**0.5),
+                "mae_ton_ha": float(sum(abs(a-b) for a,b in zip(actual,predicted))/len(rows))
+            })
+
+    historical = []
+    for tahun in range(2015, 2025):
+        row = {"tahun": tahun}
+        for lokasi, key in (("Garut", "garut_ton"), ("Bogor", "bogor_ton")):
+            hit = bps[(bps["Lokasi"] == lokasi) & (bps["Tahun"] == tahun)]
+            row[key] = float(hit.iloc[0]["Produktivitas_BPS_ton_ha"]) if not hit.empty else None
+        historical.append(row)
 
     return {
-        "benchmarks": {
-            "Daun": {"min": 152.1, "max": 177.2, "unit": "g"},
-            "Batang": {"min": 88.6, "max": 112.2, "unit": "g"},
-            "Buah": {"min": 217.5, "max": 249.8, "unit": "g"},
-            "Akar": {"min": 0.009, "max": 0.352, "unit": "g"},
-        },
-        "historical": historical
+        "historical": historical,
+        "validation": validation_rows,
+        "metrics": metrics,
+        "method_note": "Parameter manual sesuai notebook; metrik R2 adalah kuadrat korelasi (Excel RSQ), bukan sklearn r2_score. Data validasi hanya 3 tahun per lokasi."
     }
 
 
-@app.get("/api/export/excel")
-async def export_excel():
-    """Export hasil simulasi aktif ke file Excel dengan 2 sheet."""
-    global LAST_SIMULATION_RESULT, LAST_SUMMARY
-    if LAST_SIMULATION_RESULT is None:
-        raise HTTPException(status_code=400, detail="Belum ada simulasi yang dijalankan.")
-
+@app.post("/api/export/excel")
+async def export_excel(req: ExportRequest):
+    """Ekspor data yang dikirim browser; tidak bergantung pada memori serverless."""
     output = io.BytesIO()
+    daily = pd.DataFrame(req.daily)
+    summary = pd.DataFrame(list(req.summary.items()), columns=["Parameter", "Nilai"])
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
-        LAST_SIMULATION_RESULT.to_excel(writer, sheet_name="Hasil_Harian_HST", index=False)
-        if LAST_SUMMARY:
-            df_sum = pd.DataFrame(list(LAST_SUMMARY.items()), columns=["Parameter", "Nilai"])
-            df_sum.to_excel(writer, sheet_name="Ringkasan_KPI", index=False)
-
+        daily.to_excel(writer, sheet_name="Hasil_Harian_HST", index=False)
+        summary.to_excel(writer, sheet_name="Ringkasan_KPI", index=False)
     output.seek(0)
     filename = f"simulasi_tomat_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
     return StreamingResponse(
@@ -272,14 +305,10 @@ async def export_excel():
     )
 
 
-@app.get("/api/export/csv")
-async def export_csv():
-    """Export hasil simulasi aktif ke CSV."""
-    global LAST_SIMULATION_RESULT
-    if LAST_SIMULATION_RESULT is None:
-        raise HTTPException(status_code=400, detail="Belum ada simulasi yang dijalankan.")
-
-    csv_data = LAST_SIMULATION_RESULT.to_csv(index=False)
+@app.post("/api/export/csv")
+async def export_csv(req: ExportRequest):
+    """Ekspor CSV dari hasil yang dikirim browser."""
+    csv_data = pd.DataFrame(req.daily).to_csv(index=False)
     filename = f"simulasi_tomat_harian_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
     return StreamingResponse(
         io.StringIO(csv_data),

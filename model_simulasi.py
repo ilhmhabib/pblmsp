@@ -53,7 +53,7 @@ DEFAULT_PARAMS = {
     "Zr": 700.0,           # Kedalaman perakaran efektif (mm)
     "runoff_frac": 0.15,   # Fraksi limpasan permukaan (0-1)
     "coef_Ic": 0.2,        # Koefisien intersepsi tajuk
-    "Ic_maks": 3.0,        # Intersepsi maksimum (mm)
+    "Ic_maks": 3.0,        # Batas LAI untuk menghitung intersepsi tajuk
     "U": 8.0,              # Ambang evaporasi Ritchie tahap 1 (mm)
     "alpha": 3.5,          # Koefisien Ritchie tahap 2 (mm/akar hari)
     "reset_hujan": 5.0,    # Infiltrasi minimal pengeringan reset (mm)

@@ -102,41 +102,44 @@ def siapkan_data(source, sheet_name=None):
         if matched:
             col_map[matched] = target
 
-    if len(col_map) == 6:
+    required = {"tgl", "suhu", "rh", "ch", "Rs", "angin"}
+    if len(col_map) == 6 and set(col_map.values()) == required:
         df = df[list(col_map.keys())].rename(columns=col_map)
-    elif df.shape[1] >= 6:
-        # Fallback layout posisi: Kolom 1..6 jika nama kolom berbeda
-        sub = df.iloc[:, :6].copy()
-        sub.columns = ["tgl", "suhu", "rh", "ch", "Rs", "angin"]
-        df = sub
+    elif df.shape[1] == 6 and not col_map:
+        # Fallback posisi hanya untuk file tepat enam kolom tanpa header yang dikenali.
+        df = df.copy()
+        df.columns = ["tgl", "suhu", "rh", "ch", "Rs", "angin"]
     else:
+        missing = sorted(required - set(col_map.values()))
         raise ValueError(
-            f"Data harus memiliki 6 kolom iklim: tgl, suhu, rh, ch, Rs, angin. Ditemukan: {list(df.columns)}"
+            "Kolom iklim tidak dapat dikenali secara aman. "
+            f"Kolom wajib belum dikenali: {missing}. Kolom file: {list(df.columns)}"
         )
 
-    # Parsing Tanggal
-    df["tgl"] = pd.to_datetime(df["tgl"], errors="coerce")
-    if df["tgl"].isna().any():
-        df = df.dropna(subset=["tgl"])
-    df = df.sort_values("tgl").drop_duplicates(subset=["tgl"]).reset_index(drop=True)
-
-    # Konversi numerik & Imputasi
-    imputed_info = {}
-    for col in ["suhu", "rh", "Rs", "angin"]:
+    df["tgl"] = pd.to_datetime(df["tgl"], errors="coerce", dayfirst=True)
+    for col in ["suhu", "rh", "ch", "Rs", "angin"]:
         df[col] = pd.to_numeric(df[col], errors="coerce")
-        null_count = df[col].isna().sum()
-        imputed_info[col] = int(null_count)
-        if null_count > 0:
-            mean_val = df[col].mean()
-            if np.isnan(mean_val):
-                raise ValueError(f"Tidak ada nilai valid untuk kolom {col}.")
-            df[col] = df[col].fillna(mean_val)
 
-    # Imputasi curah hujan: NA -> 0
-    df["ch"] = pd.to_numeric(df["ch"], errors="coerce")
-    imputed_info["ch"] = int(df["ch"].isna().sum())
-    df["ch"] = df["ch"].fillna(0.0)
+    # Konsisten dengan alur notebook: baris tidak lengkap dihapus, bukan diimputasi.
+    before = len(df)
+    df = df.dropna(subset=["tgl", "suhu", "rh", "ch", "Rs", "angin"])
+    df = df.sort_values("tgl").drop_duplicates(subset=["tgl"]).reset_index(drop=True)
+    imputed_info = {col: 0 for col in ["suhu", "rh", "ch", "Rs", "angin"]}
+    imputed_info["baris_dihapus"] = int(before - len(df))
+    if df.empty:
+        raise ValueError("Tidak ada baris iklim lengkap dengan tanggal valid.")
 
+    limits = {
+        "suhu": (-30.0, 60.0), "rh": (0.0, 100.0), "ch": (0.0, 1000.0),
+        "Rs": (0.0, 50.0), "angin": (0.0, 75.0)
+    }
+    for col, (lower, upper) in limits.items():
+        invalid = (~np.isfinite(df[col])) | (df[col] < lower) | (df[col] > upper)
+        if invalid.any():
+            sample = df.loc[invalid, ["tgl", col]].head(3).to_dict("records")
+            raise ValueError(f"Nilai {col} di luar rentang pemeriksaan {lower}–{upper}: {sample}")
+    if len(df) < 2:
+        raise ValueError("Dataset iklim minimal harus memiliki dua hari valid.")
     return df, imputed_info
 
 
@@ -145,10 +148,48 @@ def simulasi_tomat(P, df_cuaca, tgl_tanam, ps=0.0, prh=0.0, pch=0.0, pch_pct=Non
     Eksekusi model biofisik simulasi tanaman tomat.
     Mengembalikan: DataFrame hasil harian (HST 1 s.d. Panen) dan dict ringkasan performa.
     """
+    if P is None:
+        P = {}
+    if not isinstance(P, dict):
+        raise ValueError("Parameter model harus berupa dictionary.")
     params = DEFAULT_PARAMS.copy()
     params.update(P)
 
-    tgl_tanam = pd.to_datetime(tgl_tanam)
+    numeric_keys = [
+        "k", "sla", "rue", "tb", "kg", "km", "tu1", "tu2", "tu3", "tu4", "tu5",
+        "LAI_awal", "wbatang_awal", "wakar_awal", "KATawal", "KL", "TLP", "Zr",
+        "runoff_frac", "coef_Ic", "Ic_maks", "U", "alpha", "reset_hujan",
+        "Alt", "Lat", "tinggi_angin", "p_deplesi"
+    ]
+    for key in numeric_keys:
+        try:
+            value = float(params[key])
+        except (TypeError, ValueError, KeyError):
+            raise ValueError(f"Parameter {key} harus berupa angka.")
+        if not np.isfinite(value):
+            raise ValueError(f"Parameter {key} harus bernilai finite.")
+        params[key] = value
+    if params["sla"] <= 0 or params["rue"] <= 0 or params["Zr"] <= 0:
+        raise ValueError("SLA, RUE, dan kedalaman akar harus lebih besar dari nol.")
+    if not (0 <= params["TLP"] < params["KL"] <= 1):
+        raise ValueError("Parameter tanah harus memenuhi 0 ≤ TLP < KL ≤ 1.")
+    if not (params["TLP"] <= params["KATawal"] <= params["KL"]):
+        raise ValueError("KAT awal harus berada antara TLP dan kapasitas lapang.")
+    if not (0 <= params["runoff_frac"] <= 1 and 0 <= params["p_deplesi"] < 1):
+        raise ValueError("Fraksi limpasan harus 0–1 dan p_deplesi harus 0–1 (eksklusif).")
+    if not (0 <= params["kg"] <= 1) or params["km"] < 0 or params["k"] < 0:
+        raise ValueError("Koefisien respirasi/kanopi berada di luar rentang fisik.")
+    if params["Lat"] < -90 or params["Lat"] > 90 or params["Alt"] < -500 or params["Alt"] > 9000:
+        raise ValueError("Koordinat lintang atau ketinggian di luar rentang.")
+    if params["tinggi_angin"] <= 0.1:
+        raise ValueError("Tinggi anemometer harus lebih besar dari 0,1 m.")
+    bobot = np.asarray(params["bobot_fase"], dtype=float)
+    if bobot.shape != (4,) or np.any(~np.isfinite(bobot)) or np.any(bobot < 0) or not np.isclose(bobot.sum(), 1.0):
+        raise ValueError("bobot_fase harus berisi empat fraksi nonnegatif dengan jumlah 1.")
+    kc_check = np.asarray(params["kc_fase"], dtype=float)
+    if kc_check.shape != (4,) or np.any(~np.isfinite(kc_check)) or np.any(kc_check < 0):
+        raise ValueError("kc_fase harus berisi empat nilai nonnegatif.")
+    tgl_tanam = pd.to_datetime(tgl_tanam, errors="raise")
     data0 = df_cuaca[df_cuaca["tgl"] >= tgl_tanam].copy().reset_index(drop=True)
     if len(data0) < 2:
         raise ValueError("Data iklim setelah tanggal tanam tidak mencukupi (minimal 2 hari).")
@@ -209,7 +250,7 @@ def simulasi_tomat(P, df_cuaca, tgl_tanam, ps=0.0, prh=0.0, pch=0.0, pch_pct=Non
 
     # Parameter ekstraksi
     partisi = np.array(params["partisi"], dtype=float)
-    if partisi.shape != (5, 4) or (partisi < 0).any() or not np.allclose(partisi.sum(axis=1), 1):
+    if partisi.shape != (5, 4) or np.any(~np.isfinite(partisi)) or (partisi < 0).any() or not np.allclose(partisi.sum(axis=1), 1):
         raise ValueError("Partisi tiap fase harus terdiri dari empat fraksi nonnegatif dengan jumlah 1.")
     kc_fase = np.array(params["kc_fase"], dtype=float)
     Lat = float(params["Lat"])
@@ -305,7 +346,8 @@ def simulasi_tomat(P, df_cuaca, tgl_tanam, ps=0.0, prh=0.0, pch=0.0, pch_pct=Non
 
         # 3. Neraca Air Tanah (Ritchie Model)
         lailama = lai[i - 1]
-        ic[i] = min(CH, coef_Ic * lailama if lailama <= 3.0 else Ic_maks)
+        # Intersepsi mengikuti batas LAI, lalu dikalikan koefisien tajuk.
+        ic[i] = min(CH, coef_Ic * min(lailama, Ic_maks))
         ch_ef[i] = CH - ic[i]
         ro[i] = runoff_frac * ch_ef[i]
         infiltrasi[i] = ch_ef[i] - ro[i]

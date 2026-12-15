@@ -218,9 +218,8 @@ async def upload_custom_dataset(file: UploadFile = File(...)):
     }
 
 
-@app.get("/api/validation")
-async def get_validation_data():
-    """Validasi produktivitas 2022-2024 dengan parameter manual yang sama seperti notebook."""
+def _validation_from_frames(climate_by_location):
+    """Membandingkan simulasi dengan data BPS memakai data iklim yang sama dengan notebook."""
     if not os.path.exists(BPS_PATH):
         raise HTTPException(status_code=500, detail="File data BPS tidak ditemukan.")
     bps = pd.read_csv(BPS_PATH)
@@ -228,8 +227,7 @@ async def get_validation_data():
     metrics = []
 
     for lokasi in ("Bogor", "Garut"):
-        source = lokasi.lower()
-        iklim = PRESET_DATASETS.get(source)
+        iklim = climate_by_location.get(lokasi.lower())
         if iklim is None:
             continue
         for tahun in (2022, 2023, 2024):
@@ -238,53 +236,69 @@ async def get_validation_data():
                 continue
             try:
                 _, summary = ms.simulasi_tomat(
-                    P={},
-                    df_cuaca=iklim,
-                    tgl_tanam=f"{tahun}-04-01",
+                    P={}, df_cuaca=iklim, tgl_tanam=f"{tahun}-04-01",
                     ps=0.0, prh=0.0, pch=0.0
                 )
                 validation_rows.append({
-                    "lokasi": lokasi,
-                    "tahun": tahun,
+                    "lokasi": lokasi, "tahun": tahun,
                     "tanggal_tanam": f"{tahun}-04-01",
                     "hst_panen": summary["hst_panen"],
                     "aktual_ton_ha": float(actual_row.iloc[0]["Produktivitas_BPS_ton_ha"]),
                     "simulasi_ton_ha": float(summary["prod_buah_ton_ha"])
                 })
             except Exception as exc:
-                validation_rows.append({
-                    "lokasi": lokasi, "tahun": tahun,
-                    "error": str(exc)
-                })
+                validation_rows.append({"lokasi": lokasi, "tahun": tahun, "error": str(exc)})
 
     for lokasi in ("Bogor", "Garut"):
         rows = [r for r in validation_rows if r.get("lokasi") == lokasi and "error" not in r]
         if len(rows) >= 2:
-            actual = [r["aktual_ton_ha"] for r in rows]
-            predicted = [r["simulasi_ton_ha"] for r in rows]
-            corr = pd.Series(actual).corr(pd.Series(predicted))
+            actual = np.asarray([r["aktual_ton_ha"] for r in rows], dtype=float)
+            predicted = np.asarray([r["simulasi_ton_ha"] for r in rows], dtype=float)
+            ss_res = float(np.sum((actual - predicted) ** 2))
+            ss_tot = float(np.sum((actual - np.mean(actual)) ** 2))
+            corr = float(np.corrcoef(actual, predicted)[0, 1]) if np.std(actual) > 0 and np.std(predicted) > 0 else None
             metrics.append({
-                "lokasi": lokasi,
-                "n": len(rows),
-                "r2_korelasi_kuadrat": float(corr ** 2) if pd.notna(corr) else None,
-                "rmse_ton_ha": float((sum((a-b)**2 for a,b in zip(actual,predicted))/len(rows))**0.5),
-                "mae_ton_ha": float(sum(abs(a-b) for a,b in zip(actual,predicted))/len(rows))
+                "lokasi": lokasi, "n": len(rows),
+                "r2": (1.0 - ss_res / ss_tot) if ss_tot > 0 else None,
+                "korelasi": corr,
+                "rmse_ton_ha": float(np.sqrt(np.mean((actual - predicted) ** 2))),
+                "mae_ton_ha": float(np.mean(np.abs(actual - predicted)))
             })
 
-    historical = []
-    for tahun in range(2015, 2025):
-        row = {"tahun": tahun}
-        for lokasi, key in (("Garut", "garut_ton"), ("Bogor", "bogor_ton")):
-            hit = bps[(bps["Lokasi"] == lokasi) & (bps["Tahun"] == tahun)]
-            row[key] = float(hit.iloc[0]["Produktivitas_BPS_ton_ha"]) if not hit.empty else None
-        historical.append(row)
-
     return {
-        "historical": historical,
         "validation": validation_rows,
         "metrics": metrics,
-        "method_note": "Parameter manual sesuai notebook; metrik R2 adalah kuadrat korelasi (Excel RSQ), bukan sklearn r2_score. Data validasi hanya 3 tahun per lokasi."
+        "method_note": "R² dihitung sebagai 1 − SSE/SST (koefisien determinasi); nilainya dapat negatif jika simulasi lebih buruk daripada prediksi rata-rata data aktual. Korelasi Pearson ditampilkan terpisah untuk membaca arah pola. Periode validasi 2022–2024 (n=3 per lokasi), tanam 1 April, parameter manual; hasil bukan bukti kalibrasi otomatis."
     }
+
+
+@app.get("/api/validation")
+async def get_validation_data():
+    """Validasi cepat berbasis preset; untuk hasil setara notebook unggah dua data iklim pada tab validasi."""
+    return _validation_from_frames(PRESET_DATASETS)
+
+
+@app.post("/api/validation")
+async def validate_uploaded_climate(
+    bogor_file: UploadFile = File(...),
+    garut_file: UploadFile = File(...)
+):
+    """Validasi dengan file iklim Bogor dan Garut yang dipakai pada notebook."""
+    frames = {}
+    for lokasi, upload in (("bogor", bogor_file), ("garut", garut_file)):
+        contents = await upload.read()
+        filename = (upload.filename or "").lower()
+        try:
+            if filename.endswith((".xlsx", ".xls")):
+                raw = pd.read_excel(io.BytesIO(contents))
+            elif filename.endswith(".csv"):
+                raw = pd.read_csv(io.BytesIO(contents))
+            else:
+                raise ValueError("Format file harus Excel atau CSV.")
+            frames[lokasi], _ = ms.siapkan_data(raw)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"File iklim {lokasi.title()} tidak valid: {exc}")
+    return _validation_from_frames(frames)
 
 
 @app.post("/api/export/excel")

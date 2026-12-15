@@ -856,7 +856,7 @@
                   <th class="py-2.5 px-3">Tanggal</th>
                   <th class="py-2.5 px-3">Fase</th>
                   <th class="py-2.5 px-3">LAI</th>
-                  <th class="py-2.5 px-3">Buah (t/ha)</th>
+                  <th class="py-2.5 px-3">Buah (ton BK/ha)</th>
                   <th class="py-2.5 px-3">Daun (g)</th>
                   <th class="py-2.5 px-3">Batang (g)</th>
                   <th class="py-2.5 px-3">Akar (g)</th>
@@ -1699,27 +1699,20 @@
 
     // Reset Parameters to Default
     function resetDefaultParameters() {
-      document.getElementById('param_k').value = 0.67;
-      document.getElementById('param_sla').value = 203;
-      document.getElementById('param_rue').value = 1.05;
-      document.getElementById('param_tb').value = 10;
-      document.getElementById('param_kg').value = 0.70;
-      document.getElementById('param_km').value = 0.00042;
-      document.getElementById('param_tu1').value = 324;
-      document.getElementById('param_tu2').value = 250;
-      document.getElementById('param_tu3').value = 323;
-      document.getElementById('param_tu4').value = 298;
-      document.getElementById('param_tu5').value = 361;
-      document.getElementById('param_KL').value = 0.343;
-      document.getElementById('param_TLP').value = 0.1108;
-      document.getElementById('param_Zr').value = 700;
-      document.getElementById('param_U').value = 8.0;
-      document.getElementById('param_alpha').value = 3.5;
-      document.getElementById('param_runoff').value = 0.15;
-      document.getElementById('param_Alt').value = 717;
-      document.getElementById('param_Lat').value = -7.3895;
-      document.getElementById('param_KATawal').value = 0.13;
-      document.getElementById('param_LAI_awal').value = 1.2;
+      const defaults = {
+        k: 0.75, sla: 223.61, rue: 0.80, tb: 10, kg: 0.70, km: 0.005,
+        tu1: 324, tu2: 250, tu3: 323, tu4: 298, tu5: 361,
+        KL: 0.5662, TLP: 0.4267, Zr: 700, U: 8.0, alpha: 3.5,
+        runoff: 0.15, KATawal: 0.50, LAI_awal: 5.21
+      };
+      Object.entries(defaults).forEach(([key, value]) => {
+        const el = document.getElementById('param_' + key);
+        if (el) el.value = value;
+      });
+      const source = document.getElementById('datasetSource').value;
+      const geo = source === 'bogor' ? {Alt: 260, Lat: -6.700014} : {Alt: 717, Lat: -7.3895};
+      document.getElementById('param_Alt').value = geo.Alt;
+      document.getElementById('param_Lat').value = geo.Lat;
       runSimulation();
     }
 
@@ -1943,13 +1936,10 @@
       const ctx = document.getElementById('mainChart').getContext('2d');
       const daily = currentSimulation.daily;
 
-      const count = window.innerWidth < 640 ? 10 : 14;
-      const step = Math.floor(daily.HST.length / count);
-      const sampledIndices = [];
-      for (let i = 0; i < count; i++) {
-        const idx = Math.min(i * step, daily.HST.length - 1);
-        sampledIndices.push(idx);
-      }
+      const count = Math.min(window.innerWidth < 640 ? 10 : 14, daily.HST.length);
+      const sampledIndices = count <= 1
+        ? [0]
+        : Array.from({ length: count }, (_, i) => Math.round(i * (daily.HST.length - 1) / (count - 1)));
 
       const labels = sampledIndices.map(i => 'H' + daily.HST[i]);
       if (mainChartInstance) mainChartInstance.destroy();
@@ -2138,16 +2128,18 @@
           labels: labels,
           datasets: [
             {
-              label: 'Buah (Skenario)',
+              label: 'Buah (Skenario, ton BK/ha)',
               data: d.ProdBuah_tonBK_ha,
+              yAxisID: 'yBiomass',
               borderColor: '#F43F5E',
               borderWidth: 2.5,
               tension: 0.3,
               pointRadius: 0
             },
             {
-              label: 'Buah (Baseline)',
+              label: 'Buah (Baseline, ton BK/ha)',
               data: baseDaily.Buah || baseDaily.ProdBuah_tonBK_ha,
+              yAxisID: 'yBiomass',
               borderColor: '#94A3B8',
               borderWidth: 2,
               borderDash: [5, 5],
@@ -2157,6 +2149,7 @@
             {
               label: 'LAI (Skenario)',
               data: d.LAI,
+              yAxisID: 'yLAI',
               borderColor: '#10B981',
               borderWidth: 2,
               tension: 0.3,
@@ -2165,6 +2158,7 @@
             {
               label: 'LAI (Baseline)',
               data: baseDaily.LAI,
+              yAxisID: 'yLAI',
               borderColor: '#CBD5E1',
               borderWidth: 1.5,
               borderDash: [4, 4],
@@ -2181,7 +2175,16 @@
           },
           scales: {
             x: { grid: { display: false }, ticks: { font: { size: 9 } } },
-            y: { grid: { color: '#F1F5F9' }, ticks: { font: { size: 9 } } }
+            yBiomass: {
+              type: 'linear', position: 'left',
+              title: { display: true, text: 'Produktivitas buah (ton BK/ha)' },
+              grid: { color: '#F1F5F9' }, ticks: { font: { size: 9 } }
+            },
+            yLAI: {
+              type: 'linear', position: 'right',
+              title: { display: true, text: 'Leaf Area Index' },
+              grid: { drawOnChartArea: false }, ticks: { font: { size: 9 } }
+            }
           }
         }
       });
@@ -2208,8 +2211,8 @@
         const card = document.createElement('div');
         card.className = 'rounded-2xl border border-slate-200 bg-white p-4';
         const title = document.createElement('div'); title.className = 'text-xs font-bold text-slate-800'; title.textContent = m.lokasi + ' • ' + m.n + ' tahun';
-        const line = document.createElement('div'); line.className = 'grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3 text-center';
-        [['R²',m.r2],['Korelasi r',m.korelasi],['RMSE',m.rmse_ton_ha],['MAE',m.mae_ton_ha]].forEach(([label,val]) => {
+        const line = document.createElement('div'); line.className = 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 mt-3 text-center';
+        [['R²',m.r2],['Korelasi r',m.korelasi],['RMSE',m.rmse_ton_ha],['MAE',m.mae_ton_ha],['Bias',m.bias_ton_ha]].forEach(([label,val]) => {
           const cell=document.createElement('div');
           const l=document.createElement('div'); l.className='text-[10px] text-slate-500'; l.textContent=label;
           const v=document.createElement('div'); v.className='mt-1 text-sm font-bold font-mono text-slate-900'; v.textContent=val == null ? '—' : Number(val).toFixed(3);
@@ -2265,7 +2268,33 @@
       const form = new FormData();
       form.append('bogor_file', bogor);
       form.append('garut_file', garut);
-      status.textContent = 'Menghitung validasi dari Data Model...';
+      const activeParams = {
+        k: Number(document.getElementById('param_k').value),
+        sla: Number(document.getElementById('param_sla').value),
+        rue: Number(document.getElementById('param_rue').value),
+        tb: Number(document.getElementById('param_tb').value),
+        kg: Number(document.getElementById('param_kg').value),
+        km: Number(document.getElementById('param_km').value),
+        tu1: Number(document.getElementById('param_tu1').value),
+        tu2: Number(document.getElementById('param_tu2').value),
+        tu3: Number(document.getElementById('param_tu3').value),
+        tu4: Number(document.getElementById('param_tu4').value),
+        tu5: Number(document.getElementById('param_tu5').value),
+        KL: Number(document.getElementById('param_KL').value),
+        TLP: Number(document.getElementById('param_TLP').value),
+        Zr: Number(document.getElementById('param_Zr').value),
+        U: Number(document.getElementById('param_U').value),
+        alpha: Number(document.getElementById('param_alpha').value),
+        runoff_frac: Number(document.getElementById('param_runoff').value),
+        KATawal: Number(document.getElementById('param_KATawal').value),
+        LAI_awal: Number(document.getElementById('param_LAI_awal').value)
+      };
+      if (Object.values(activeParams).some(v => !Number.isFinite(v))) {
+        status.textContent = 'Periksa parameter model: semua nilai harus berupa angka valid.';
+        return;
+      }
+      form.append('params_json', JSON.stringify(activeParams));
+      status.textContent = 'Menghitung validasi dengan parameter aktif dan koordinat tiap lokasi...';
       try {
         const res = await fetch('/api/validation', { method: 'POST', body: form });
         const data = await res.json();

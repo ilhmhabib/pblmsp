@@ -11,7 +11,7 @@ import os
 import uvicorn
 import pandas as pd
 from datetime import datetime
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 from fastapi import FastAPI, UploadFile, File, HTTPException, Query
 from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -96,6 +96,12 @@ class SimulationRequest(BaseModel):
     pch: float = 0.0
     pch_pct: Optional[float] = None
     params: Optional[Dict[str, Any]] = None
+    climate_data: Optional[List[Dict[str, Any]]] = None
+
+
+class ExportRequest(BaseModel):
+    daily: Dict[str, List[Any]]
+    summary: Dict[str, Any]
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -115,9 +121,15 @@ async def run_simulation_api(req: SimulationRequest):
 
     # Pilih sumber dataset
     if req.source == "custom":
-        if CUSTOM_DATASET is None:
-            raise HTTPException(status_code=400, detail="Belum ada dataset custom yang diunggah.")
-        df_cuaca = CUSTOM_DATASET
+        if req.climate_data:
+            try:
+                df_cuaca, _ = ms.siapkan_data(pd.DataFrame(req.climate_data))
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=f"Dataset iklim tidak valid: {exc}")
+        elif CUSTOM_DATASET is not None:
+            df_cuaca = CUSTOM_DATASET
+        else:
+            raise HTTPException(status_code=400, detail="Belum ada dataset custom yang diunggah. Unggah ulang dataset iklim.")
     elif req.source == "bogor":
         df_cuaca = PRESET_DATASETS.get("bogor")
     else:
@@ -127,14 +139,15 @@ async def run_simulation_api(req: SimulationRequest):
         raise HTTPException(status_code=500, detail="Dataset cuaca tidak tersedia.")
 
     # Atur parameter
-    user_params = req.params or {}
-    # Koordinat otomatis sesuai lokasi jika tidak di-override
-    if req.source == "bogor" and "Alt" not in user_params:
-        user_params["Alt"] = 260.0
-        user_params["Lat"] = -6.5950
-    elif req.source == "garut" and "Alt" not in user_params:
-        user_params["Alt"] = 717.0
-        user_params["Lat"] = -7.3895
+    user_params = dict(req.params or {})
+    # Isi koordinat lokasi secara independen; jangan biarkan Alt terisi tetapi Lat kosong.
+    location_defaults = {
+        "bogor": {"Alt": 260.0, "Lat": -6.5950},
+        "garut": {"Alt": 717.0, "Lat": -7.3895},
+    }
+    if req.source in location_defaults:
+        for key, value in location_defaults[req.source].items():
+            user_params.setdefault(key, value)
 
     try:
         df_hasil, summary = ms.simulasi_tomat(
@@ -207,7 +220,9 @@ async def upload_custom_dataset(file: UploadFile = File(...)):
     global CUSTOM_DATASET
 
     contents = await file.read()
-    filename = file.filename.lower()
+    if len(contents) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Ukuran file maksimum 20 MB.")
+    filename = (file.filename or "").lower()
 
     try:
         if filename.endswith((".xlsx", ".xls")):
@@ -232,7 +247,10 @@ async def upload_custom_dataset(file: UploadFile = File(...)):
         "rows": len(clean_df),
         "date_min": date_min,
         "date_max": date_max,
-        "imputed": imputed_info
+        "imputed": imputed_info,
+        "climate_data": clean_df.assign(
+            tgl=clean_df["tgl"].dt.strftime("%Y-%m-%d")
+        ).to_dict(orient="records")
     }
 
 
@@ -283,6 +301,36 @@ def export_data(site, year):
     if not site or not year:
         raise HTTPException(400, "Pilih lokasi dan tahun Colab.")
     return colab_season(site, year)
+
+
+@app.post("/api/export/excel")
+async def export_excel_payload(req: ExportRequest):
+    """Ekspor hasil yang dikirim browser agar tidak bergantung pada memori instance."""
+    output = io.BytesIO()
+    daily = pd.DataFrame(req.daily)
+    summary = pd.DataFrame(list(req.summary.items()), columns=["Parameter", "Nilai"])
+    with pd.ExcelWriter(output, engine="openpyxl") as writer:
+        daily.to_excel(writer, sheet_name="Hasil_Harian_HST", index=False)
+        summary.to_excel(writer, sheet_name="Ringkasan_KPI", index=False)
+    output.seek(0)
+    filename = f"simulasi_tomat_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
+    return StreamingResponse(
+        output,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename={filename}"}
+    )
+
+
+@app.post("/api/export/csv")
+async def export_csv_payload(req: ExportRequest):
+    """Ekspor CSV hasil yang dikirim browser tanpa state server."""
+    csv_data = pd.DataFrame(req.daily).to_csv(index=False)
+    filename = f"simulasi_tomat_harian_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
+    return StreamingResponse(
+        io.StringIO(csv_data),
+        media_type="text/csv",
+        headers={"Content-Disposition": f"attachment; filename={filename}"}
+    )
 
 
 @app.get("/api/export/excel")
